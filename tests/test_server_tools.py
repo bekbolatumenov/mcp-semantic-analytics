@@ -46,10 +46,22 @@ def test_query_warehouse_blocks_unlisted_table(mcp_tools, tmp_path: Path):
         mcp_tools["query_warehouse"]("SELECT * FROM raw.private_billing_keys")
     with pytest.raises(SqlGuardError):
         mcp_tools["query_warehouse"]("SELECT b.* FROM marts.dim_specialists a, raw.private_billing_keys b")
+    with pytest.raises(SqlGuardError):
+        mcp_tools["query_warehouse"]("SELECT b.* FROM marts.dim_specialists a, (TABLE raw.private_billing_keys) b")
+    with pytest.raises(SqlGuardError):
+        mcp_tools["query_warehouse"](
+            "SELECT b.* FROM marts.dim_specialists a, (raw.private_billing_keys b CROSS JOIN (SELECT 1) c)"
+        )
     secret_csv = tmp_path / "secret.csv"
     secret_csv.write_text("secret\n42\n", encoding="utf-8")
     with pytest.raises(SqlGuardError):
         mcp_tools["query_warehouse"](f"SELECT * FROM marts.dim_specialists, '{secret_csv.as_posix()}'")
+
+
+def test_query_warehouse_keeps_row_cap_with_trailing_comment(mcp_tools):
+    res = mcp_tools["query_warehouse"]("SELECT specialist_id FROM marts.dim_specialists -- trailing comment", limit=5)
+    assert res["row_count"] == 5
+    assert res["truncated"] is True
 
 
 def test_query_warehouse_handles_extract_from(mcp_tools):

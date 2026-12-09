@@ -51,7 +51,8 @@ class GovernedQueryExecutor:
                     "referenced_tables": list(validated.referenced_tables),
                 }
 
-            wrapped = f"SELECT * FROM ({validated.sql}) AS _governed_subquery LIMIT {bounded_limit + 1}"
+            # Newlines keep a trailing `-- comment` in the user's SQL from swallowing the row-cap wrapper
+            wrapped = f"SELECT * FROM (\n{validated.sql}\n) AS _governed_subquery LIMIT {bounded_limit + 1}"
             cursor = con.execute(wrapped)
             columns = [desc[0] for desc in cursor.description]
             raw_rows = cursor.fetchmany(bounded_limit + 1)

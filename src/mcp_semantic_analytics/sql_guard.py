@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import re
+import threading
+
+import duckdb
 
 
 class SqlGuardError(ValueError):
@@ -52,6 +56,7 @@ FORBIDDEN_KEYWORDS = {
     "SUMMARIZE",
     "CHECKPOINT",
     "MACRO",
+    "TABLE",
 }
 
 FORBIDDEN_FUNCTIONS = {
@@ -268,7 +273,7 @@ def _extract_table_refs(stripped_sql: str) -> list[str]:
     refs: list[str] = []
     # Stack frames track whether the current parenthesized scope can introduce FROM/JOIN clauses
     # and whether we are actively scanning a comma-separated FROM/JOIN table list.
-    stack: list[dict[str, bool]] = [{"is_query": True, "in_from": False}]
+    stack: list[dict[str, bool]] = [{"is_query": True, "in_from": False, "is_group": False}]
 
     def consume_table_item(idx: int) -> int:
         if idx < len(tokens) and tokens[idx][0] == "WORD" and tokens[idx][1].upper() == "LATERAL":
@@ -314,12 +319,24 @@ def _extract_table_refs(stripped_sql: str) -> list[str]:
             nxt_up = nxt[1].upper() if nxt and nxt[0] == "WORD" else ""
             prev = tokens[i - 1] if i > 0 else None
             prev_up = prev[1].upper() if prev and prev[0] == "WORD" else ""
-            is_subquery_scope = (
-                nxt_up in {"SELECT", "WITH", "VALUES", "FROM"}
-                or nxt == ("PUNCT", "(")
-                or (top["is_query"] and top["in_from"] and prev_up in {"FROM", "JOIN", "LATERAL"} or (top["is_query"] and top["in_from"] and prev == ("PUNCT", ",")))
+            starts_query = nxt_up in {"SELECT", "WITH", "VALUES", "FROM"}
+            in_table_position = (
+                top["is_query"]
+                and top["in_from"]
+                and (
+                    prev_up in {"FROM", "JOIN", "LATERAL"}
+                    or prev == ("PUNCT", ",")
+                    or (prev == ("PUNCT", "(") and top["is_group"])
+                )
             )
-            stack.append({"is_query": is_subquery_scope, "in_from": False})
+            if in_table_position and not starts_query:
+                # Parenthesized join group, e.g. `FROM a, (b CROSS JOIN c)` or `FROM ((b JOIN c ON ...))`:
+                # its first item is a table reference and must be checked like any other.
+                stack.append({"is_query": True, "in_from": True, "is_group": True})
+                i = consume_table_item(i + 1)
+                continue
+            is_subquery_scope = starts_query or nxt == ("PUNCT", "(") or in_table_position
+            stack.append({"is_query": is_subquery_scope, "in_from": False, "is_group": False})
             i += 1
             continue
 
@@ -364,6 +381,84 @@ def _extract_table_refs(stripped_sql: str) -> list[str]:
     return refs
 
 
+_PARSER_LOCK = threading.Lock()
+_PARSER_CON: duckdb.DuckDBPyConnection | None = None
+
+
+def _parser_cursor() -> duckdb.DuckDBPyConnection:
+    """Return a cursor on a private in-memory DuckDB used only to parse SQL (never to run it)."""
+    global _PARSER_CON
+    with _PARSER_LOCK:
+        if _PARSER_CON is None:
+            _PARSER_CON = duckdb.connect(":memory:", config={"enable_external_access": False})
+        return _PARSER_CON.cursor()
+
+
+def _collect_parsed_refs(node: object, visible_ctes: frozenset[str], refs: list[str]) -> None:
+    """Walk DuckDB's serialized syntax tree and collect every base-table reference."""
+    if isinstance(node, list):
+        for item in node:
+            _collect_parsed_refs(item, visible_ctes, refs)
+        return
+    if not isinstance(node, dict):
+        return
+
+    cte_map = node.get("cte_map")
+    if isinstance(cte_map, dict) and cte_map.get("map"):
+        visible_ctes = visible_ctes | {str(entry.get("key", "")).lower() for entry in cte_map["map"]}
+
+    node_type = node.get("type")
+    if node_type == "TABLE_FUNCTION":
+        raise SqlGuardError("Table-valued function calls are forbidden in read-only queries")
+    if node_type == "SHOW_REF":
+        raise SqlGuardError("SHOW / DESCRIBE / SUMMARIZE sources are forbidden in read-only queries")
+    if node_type == "BASE_TABLE":
+        catalog = str(node.get("catalog_name") or "")
+        schema = str(node.get("schema_name") or "")
+        table = str(node.get("table_name") or "")
+        is_cte_ref = not catalog and not schema and table.lower() in visible_ctes
+        if not is_cte_ref:
+            refs.append(".".join(part for part in (catalog, schema, table) if part).lower())
+
+    for value in node.values():
+        _collect_parsed_refs(value, visible_ctes, refs)
+
+
+def _parse_table_refs(select_sql: str) -> list[str]:
+    """Extract table references with DuckDB's own parser (parse only: nothing is bound or executed).
+
+    The lexical scan above is a first line of defense; this is the authoritative one. Because the
+    tree comes from the same grammar that will later run the query, every syntactic form of a table
+    reference (`TABLE x`, parenthesized joins, dollar-quoted strings hiding a UNION, ...) is seen
+    exactly as the engine sees it. Anything that is not a single parseable SELECT is rejected.
+    """
+    try:
+        row = _parser_cursor().execute("SELECT json_serialize_sql(?::VARCHAR)", [select_sql]).fetchone()
+        tree = json.loads(row[0])
+    except (duckdb.Error, TypeError, ValueError) as exc:
+        raise SqlGuardError(f"SQL could not be parsed for allowlist verification: {exc}") from exc
+
+    if tree.get("error"):
+        message = str(tree.get("error_message") or "unparseable statement").splitlines()[0]
+        raise SqlGuardError(f"SQL rejected by parser (single SELECT statements only): {message}")
+
+    statements = tree.get("statements") or []
+    if len(statements) != 1:
+        raise SqlGuardError("Exactly one SELECT statement is allowed")
+
+    refs: list[str] = []
+    _collect_parsed_refs(statements[0], frozenset(), refs)
+    return refs
+
+
+def _explain_target(sql_clean: str) -> str:
+    """Return the statement that follows `EXPLAIN [ANALYZE]` in the original (unstripped) SQL."""
+    m = re.match(r"^\s*EXPLAIN(?:\s+ANALYZE)?\s+(.*)$", sql_clean, flags=re.IGNORECASE | re.DOTALL)
+    if not m:
+        raise SqlGuardError("EXPLAIN must be written plainly as `EXPLAIN [ANALYZE] SELECT ...` (no leading comments or options)")
+    return m.group(1)
+
+
 def validate_sql(sql: str, allowed_tables: set[str] | frozenset[str]) -> ValidatedQuery:
     """Validate that `sql` is a single read-only query touching only `allowed_tables`."""
     if not sql or not sql.strip():
@@ -388,6 +483,11 @@ def validate_sql(sql: str, allowed_tables: set[str] | frozenset[str]) -> Validat
 
     if ";" in stripped:
         raise SqlGuardError("Multiple SQL statements (semicolons) are not allowed")
+
+    # Dollar-quoted strings (`$$...$$`, `$tag$...$tag$`) are lexed differently from '...' literals and
+    # could hide SQL from the lexical checks below, so they are not accepted at all.
+    if re.search(r"\$[A-Za-z_0-9]*\$", stripped):
+        raise SqlGuardError("Dollar-quoted strings are not allowed")
 
     tokens_upper = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", stripped.upper())
     if not tokens_upper:
@@ -432,4 +532,13 @@ def validate_sql(sql: str, allowed_tables: set[str] | frozenset[str]) -> Validat
     if disallowed:
         raise SqlGuardError(f"Table(s) not in governed allowlist: {', '.join(disallowed)}")
 
-    return ValidatedQuery(sql=sql_clean, is_explain=is_explain, referenced_tables=tuple(dict.fromkeys(referenced)))
+    # Authoritative check: re-derive the table list from DuckDB's own syntax tree of the original SQL
+    parsed_refs = _parse_table_refs(_explain_target(sql_clean) if is_explain else sql_clean)
+    if not parsed_refs:
+        raise SqlGuardError("Query must explicitly reference at least one allowlisted table")
+    parsed_disallowed = [t for t in dict.fromkeys(parsed_refs) if t not in normalized_allow]
+    if parsed_disallowed:
+        raise SqlGuardError(f"Table(s) not in governed allowlist: {', '.join(parsed_disallowed)}")
+
+    all_refs = tuple(dict.fromkeys([*referenced, *parsed_refs]))
+    return ValidatedQuery(sql=sql_clean, is_explain=is_explain, referenced_tables=all_refs)
