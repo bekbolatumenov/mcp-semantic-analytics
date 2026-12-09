@@ -41,9 +41,22 @@ def test_query_warehouse_executes_metric_example_and_truncates(mcp_tools):
     assert "notice" in trunc_res
 
 
-def test_query_warehouse_blocks_unlisted_table(mcp_tools):
+def test_query_warehouse_blocks_unlisted_table(mcp_tools, tmp_path: Path):
     with pytest.raises(SqlGuardError):
         mcp_tools["query_warehouse"]("SELECT * FROM raw.private_billing_keys")
+    with pytest.raises(SqlGuardError):
+        mcp_tools["query_warehouse"]("SELECT b.* FROM marts.dim_specialists a, raw.private_billing_keys b")
+    secret_csv = tmp_path / "secret.csv"
+    secret_csv.write_text("secret\n42\n", encoding="utf-8")
+    with pytest.raises(SqlGuardError):
+        mcp_tools["query_warehouse"](f"SELECT * FROM marts.dim_specialists, '{secret_csv.as_posix()}'")
+
+
+def test_query_warehouse_handles_extract_from(mcp_tools):
+    res = mcp_tools["query_warehouse"](
+        "SELECT EXTRACT(YEAR FROM signup_date) AS yr, COUNT(*) AS rows FROM marts.dim_specialists GROUP BY 1"
+    )
+    assert res["row_count"] >= 1
 
 
 def test_export_query_csv_writes_file_with_sha256(mcp_tools):

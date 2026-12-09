@@ -23,6 +23,8 @@ ALLOWED = frozenset(
         "EXPLAIN SELECT * FROM marts.fct_experiment_pricing WHERE variant = 'fix_a'",
         "SELECT * FROM marts.fct_experiment_pricing WHERE variant = 'drop_delete_insert'",
         "SELECT * FROM marts.fct_experiment_pricing -- comment with DROP TABLE inside\nWHERE converted_14d = 1",
+        "SELECT variant, EXTRACT(DAY FROM CURRENT_DATE) AS d FROM marts.fct_experiment_pricing",
+        "SELECT * FROM (SELECT specialist_id FROM marts.dim_specialists) sub JOIN marts.fct_experiment_pricing p ON sub.specialist_id = p.specialist_id",
     ],
 )
 def test_valid_read_only_queries_pass(sql: str):
@@ -52,6 +54,14 @@ def test_valid_read_only_queries_pass(sql: str):
         "SELECT * FROM read_parquet('secret.parquet')",
         "SELECT * FROM raw.private_billing_keys",
         "SELECT * FROM marts.dim_specialists JOIN raw.private_billing_keys ON 1=1",
+        "SELECT b.* FROM marts.dim_specialists a, raw.private_billing_keys b",
+        "SELECT * FROM (SELECT * FROM marts.dim_specialists) a, raw.private_billing_keys b",
+        "SELECT * FROM 'secret.csv'",
+        "SELECT * FROM marts.dim_specialists, 'secret.csv'",
+        "SELECT * FROM marts.dim_specialists JOIN 'secret.parquet' ON TRUE",
+        "SELECT * FROM (SELECT * FROM raw.private_billing_keys) t",
+        "SELECT * FROM marts.dim_specialists WHERE EXISTS (SELECT 1 FROM raw.private_billing_keys)",
+        "PIVOT marts.dim_specialists ON segment",
         "SELECT 1",  # no allowlisted table referenced
         "SELECT * FROM marts.dim_specialists /* unterminated",
     ],

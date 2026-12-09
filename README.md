@@ -20,9 +20,9 @@ flowchart LR
 ## Defense-in-Depth Security Model
 
 1. **Lexical Sanitization:** Scans SQL character-by-character to isolate string literals and strip `--` / `/* */` comments before inspection, preventing comment-obfuscated DML/DDL or multi-statement (`;`) payloads.
-2. **Read-Only Statement Enforcement:** Permits only single `SELECT`, `WITH`, or `EXPLAIN SELECT/WITH` queries; rejects `INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `COPY`, `ATTACH`, `PRAGMA`, `SELECT ... INTO`, and DuckDB file-scan functions (`read_csv`, `read_parquet`, `http_get`).
-3. **Strict Table Allowlist:** Extracts `FROM` / `JOIN` targets (excluding declared CTE names) and blocks any schema/table not explicitly listed in `contracts/tables.yaml`.
-4. **Driver-Level Read-Only Lock & Row Caps:** Connects to DuckDB in `read_only=True` mode and wraps queries to enforce a hard 500-row cap (`LIMIT + 1` truncation detection with actionable notices). Full datasets stream out via `export_query_csv` with a SHA-256 query fingerprint.
+2. **Read-Only Statement Enforcement:** Permits only single `SELECT`, `WITH`, or `EXPLAIN SELECT/WITH` queries; rejects `INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `COPY`, `ATTACH`, `PRAGMA`, `PIVOT`, `SHOW`, `SELECT ... INTO`, and DuckDB file-scan functions (`read_csv`, `read_parquet`, `http_get`).
+3. **Full `FROM` / `JOIN` / Comma-Join Allowlist:** Parses every table reference across `FROM`, `JOIN`, comma-separated joins (`FROM a, b`), subqueries, and CTEs — blocking quoted file paths (`FROM 'secret.csv'`), table-valued functions, and any schema/table not listed in `contracts/tables.yaml`.
+4. **Driver-Level Lock & Row Caps:** Connects to DuckDB with `read_only=True` and `enable_external_access=False`, enforcing a hard 500-row cap (`LIMIT + 1` truncation detection) and streaming exports via `export_query_csv` with a SHA-256 fingerprint.
 
 ---
 

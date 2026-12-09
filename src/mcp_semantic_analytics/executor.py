@@ -35,7 +35,7 @@ class GovernedQueryExecutor:
         validated = validate_sql(sql, self.catalog.allowed_tables)
         bounded_limit = max(1, min(int(limit), self.MAX_LIMIT))
 
-        con = duckdb.connect(str(self.db_path), read_only=True)
+        con = duckdb.connect(str(self.db_path), read_only=True, config={"enable_external_access": False})
         try:
             if validated.is_explain:
                 cursor = con.execute(validated.sql)
@@ -92,7 +92,7 @@ class GovernedQueryExecutor:
         self.exports_dir.mkdir(parents=True, exist_ok=True)
         out_path = self.exports_dir / safe_name
 
-        con = duckdb.connect(str(self.db_path), read_only=True)
+        con = duckdb.connect(str(self.db_path), read_only=True, config={"enable_external_access": False})
         try:
             cursor = con.execute(validated.sql)
             columns = [desc[0] for desc in cursor.description]
