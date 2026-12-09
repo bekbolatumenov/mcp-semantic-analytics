@@ -1,0 +1,79 @@
+metrics:
+  - metric_id: arpu_14d
+    name: "14-Day Specialist ARPU (USD)"
+    owner: "Monetization Analytics"
+    source_table: "marts.fct_experiment_pricing"
+    grain: "1 row per assigned specialist in experiment"
+    formula: "SUM(revenue_14d_usd) / COUNT(DISTINCT specialist_id)"
+    description: "Average tariff revenue in USD generated per assigned specialist over the 14 days following experiment assignment."
+    caveats:
+      - "Includes zero-revenue specialists (do not filter converted_14d = 1; that yields ARPPU instead)."
+      - "Use Holm-Bonferroni correction when comparing multiple pricing tiers against control."
+    example_sql: |
+      SELECT
+          variant,
+          COUNT(*) AS n_specialists,
+          ROUND(AVG(converted_14d) * 100.0, 2) AS cr_14d_pct,
+          ROUND(AVG(revenue_14d_usd), 2) AS arpu_14d_usd
+      FROM marts.fct_experiment_pricing
+      GROUP BY variant
+      ORDER BY arpu_14d_usd DESC
+    tags: ["pricing", "arpu", "ab-test", "monetization"]
+
+  - metric_id: conversion_30d
+    name: "30-Day Paid Conversion Rate (%)"
+    owner: "Subscription Growth"
+    source_table: "marts.fct_experiment_autorenewal"
+    grain: "1 row per assigned specialist"
+    formula: "100.0 * AVG(converted_30d)"
+    description: "Share of experiment participants completing at least one paid tariff transaction within 30 days of cohort assignment."
+    caveats:
+      - "Short-term conversion improvements can mask 90-day LTV erosion in subscription flows; always pair with arpu_90d_ltv."
+    example_sql: |
+      SELECT
+          variant,
+          COUNT(*) AS n_specialists,
+          ROUND(AVG(converted_30d) * 100.0, 2) AS conversion_30d_pct
+      FROM marts.fct_experiment_autorenewal
+      GROUP BY variant
+    tags: ["conversion", "subscriptions", "ab-test"]
+
+  - metric_id: arpu_90d_ltv
+    name: "90-Day Tariff ARPU / LTV Proxy (USD)"
+    owner: "Subscription Growth"
+    source_table: "marts.fct_experiment_autorenewal"
+    grain: "1 row per assigned specialist with mature 90-day observation window"
+    formula: "AVG(revenue_90d_usd)"
+    description: "Cumulative completed tariff revenue per assigned specialist over 90 days, capturing both initial purchase and recurring renewals."
+    caveats:
+      - "Only include cohorts whose 90-day observation window has fully matured."
+    example_sql: |
+      SELECT
+          variant,
+          COUNT(*) AS n_specialists,
+          ROUND(AVG(revenue_90d_usd), 2) AS arpu_90d_usd,
+          ROUND(AVG(recurring_revenue_90d_usd), 2) AS recurring_arpu_90d_usd
+      FROM marts.fct_experiment_autorenewal
+      GROUP BY variant
+    tags: ["ltv", "arpu", "subscriptions", "autorenewal", "retention"]
+
+  - metric_id: clean_gmv
+    name: "Fraud-Adjusted Clean GMV (USD)"
+    owner: "Marketplace Integrity"
+    source_table: "marts.mart_gmv_reconciliation"
+    grain: "1 row per calendar month"
+    formula: "SUM(order_amount_usd) excluding specialist-month pairs flagged by anti-fraud rules"
+    description: "Monthly marketplace gross merchandise value after stripping circular high-velocity fraud ring activity."
+    caveats:
+      - "Use clean_mom_growth_pct rather than reported_mom_growth_pct for executive business reviews."
+    example_sql: |
+      SELECT
+          order_month,
+          reported_gmv_usd,
+          fraud_flagged_gmv_usd,
+          clean_gmv_usd,
+          reported_mom_growth_pct,
+          clean_mom_growth_pct
+      FROM marts.mart_gmv_reconciliation
+      ORDER BY order_month
+    tags: ["gmv", "anti-fraud", "finance", "reconciliation"]

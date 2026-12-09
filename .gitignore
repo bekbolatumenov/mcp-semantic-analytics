@@ -1,0 +1,19 @@
+# Python & uv
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+
+# Local demo DB & CSV exports
+data/*.duckdb
+data/*.duckdb.wal
+exports/*.csv
+
+# OS & IDE
+.DS_Store
+.vscode/
+.idea/
+*.log

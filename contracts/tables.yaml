@@ -1,0 +1,92 @@
+tables:
+  - table_name: marts.dim_specialists
+    grain: "1 row per registered specialist"
+    description: "Dimension table of service providers on ServiceHub."
+    columns:
+      - name: specialist_id
+        type: BIGINT
+        description: "Primary key"
+      - name: city_tier
+        type: VARCHAR
+        description: "Market tier: tier_1_metro, tier_2_regional, tier_3_local"
+      - name: category
+        type: VARCHAR
+        description: "Primary service category"
+      - name: signup_date
+        type: DATE
+        description: "Registration date"
+      - name: is_verified
+        type: BOOLEAN
+        description: "Identity verification flag"
+
+  - table_name: marts.fct_experiment_pricing
+    grain: "1 row per specialist assigned to the pricing architecture A/B test"
+    description: "14-day monetization outcomes across dynamic vs. 5 fixed tariff tiers."
+    columns:
+      - name: specialist_id
+        type: BIGINT
+        description: "Specialist identifier"
+      - name: variant
+        type: VARCHAR
+        description: "dynamic_control or fix_a..fix_e"
+      - name: city_tier
+        type: VARCHAR
+        description: "Specialist city tier"
+      - name: converted_14d
+        type: INTEGER
+        description: "1 if purchased within 14 days, else 0"
+      - name: revenue_14d_usd
+        type: DOUBLE
+        description: "Total completed tariff revenue in 14d window (USD)"
+
+  - table_name: marts.fct_experiment_autorenewal
+    grain: "1 row per specialist assigned to the auto-renewal default A/B test"
+    description: "30-day initial conversion and 90-day cumulative/recurring revenue outcomes."
+    columns:
+      - name: specialist_id
+        type: BIGINT
+        description: "Specialist identifier"
+      - name: variant
+        type: VARCHAR
+        description: "autorenewal_on or autorenewal_off"
+      - name: converted_30d
+        type: INTEGER
+        description: "1 if purchased within 30 days, else 0"
+      - name: revenue_30d_usd
+        type: DOUBLE
+        description: "Revenue in 30d window (USD)"
+      - name: revenue_90d_usd
+        type: DOUBLE
+        description: "Cumulative revenue in 90d window (USD)"
+      - name: recurring_revenue_90d_usd
+        type: DOUBLE
+        description: "Recurring auto-renewal revenue in 90d window (USD)"
+
+  - table_name: marts.mart_gmv_reconciliation
+    grain: "1 row per calendar month"
+    description: "Monthly GMV reconciliation separating organic growth from fraud ring inflation."
+    columns:
+      - name: order_month
+        type: DATE
+        description: "First day of calendar month"
+      - name: total_orders
+        type: BIGINT
+        description: "Total service orders"
+      - name: fraud_flagged_accounts
+        type: BIGINT
+        description: "Number of specialist accounts flagged by anti-fraud rules"
+      - name: reported_gmv_usd
+        type: DOUBLE
+        description: "Gross order volume prior to anti-fraud filtering (USD)"
+      - name: fraud_flagged_gmv_usd
+        type: DOUBLE
+        description: "Anomalous order volume excluded (USD)"
+      - name: clean_gmv_usd
+        type: DOUBLE
+        description: "Fraud-adjusted clean GMV (USD)"
+      - name: reported_mom_growth_pct
+        type: DOUBLE
+        description: "Naive month-over-month GMV growth (%)"
+      - name: clean_mom_growth_pct
+        type: DOUBLE
+        description: "Clean month-over-month GMV growth (%)"

@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mcp-semantic-analytics"
+version = "0.1.0"
+description = "Governed MCP server and semantic metric layer exposing allowlisted read-only SQL analytics with defense-in-depth guardrails"
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+license = { text = "MIT" }
+authors = [
+  { name = "Bekbolat Umenov", email = "bekbolat.umenov@gmail.com" },
+]
+dependencies = [
+  "duckdb>=1.1.0",
+  "mcp>=2.0.0",
+  "pydantic>=2.7.0",
+  "pytest>=8.0.0",
+  "pyyaml>=6.0.0",
+]
+
+[project.scripts]
+mcp-semantic-analytics = "mcp_semantic_analytics.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mcp_semantic_analytics"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
